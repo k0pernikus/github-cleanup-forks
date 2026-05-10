@@ -4,10 +4,7 @@ INPUT_FILE="mark_for_deletion.txt"
 PROTECTED_FILE="protected_forks.txt"
 DELETED_FILE="deleted_forks.txt"
 
-# Trap Ctrl+C (SIGINT) and exit the whole script
 cleanup_and_exit() {
-  echo -e "\nInterrupt received. Exiting safely..."
-  rm -f "${INPUT_FILE}.tmp"
   exit 1
 }
 trap cleanup_and_exit SIGINT
@@ -18,74 +15,58 @@ resolve_gh() {
   return 1
 }
 
-GH_CMD=$(resolve_gh) || {
-  echo "GitHub CLI not found in PATH."
-  exit 1
-}
+GH_CMD=$(resolve_gh) || exit 1
 
-verify_input_file() {
-  [[ -f "$INPUT_FILE" && -s "$INPUT_FILE" ]] || {
-    echo "Error: No relevant text file found. Run ./mark_forks_for_deletions.sh first."
-    exit 1
-  }
-}
-
-verify_consistency() {
-  [[ -f "$PROTECTED_FILE" && -s "$PROTECTED_FILE" ]] || return 0
-
-  local conflicts
-  conflicts=$(grep -F -x -f "$PROTECTED_FILE" "$INPUT_FILE")
-
-  [[ -z "$conflicts" ]] || {
-    echo "Error: Consistency check failed. Repositories found in both marked and protected lists:"
-    echo "$conflicts"
-    exit 1
-  }
-}
-
-confirm_deletion() {
-  cat "$INPUT_FILE"
-  echo ""
-  read -p "Permanently delete these forks? (y/N): " confirm < /dev/tty
-
-  [[ "$confirm" =~ ^[Yy]$ ]] || {
-    echo "Aborted."
-    exit 0
-  }
+sanitize_files() {
+  [[ -f "$INPUT_FILE" ]] && sed -i 's/\r//g' "$INPUT_FILE"
+  [[ -f "$PROTECTED_FILE" ]] && sed -i 's/\r//g' "$PROTECTED_FILE"
 }
 
 delete_forks() {
-  # Load into array to decouple from file edits
   mapfile -t repos < "$INPUT_FILE"
 
-  for repo_raw in "${repos[@]}"; do
-    local repo
-    repo=$(echo "$repo_raw" | xargs)
+  > "$INPUT_FILE"
 
+  for repo_raw in "${repos[@]}"; do
+    local repo=$(echo "$repo_raw" | xargs)
     [[ -n "$repo" ]] || continue
 
-    # Pre-check existence
+    local success=false
+
     if ! "$GH_CMD" repo view "$repo" >/dev/null 2>&1; then
-      echo "$repo already deleted."
-      echo "$repo" >> "$DELETED_FILE"
-      grep -v -F -x "$repo" "$INPUT_FILE" > "${INPUT_FILE}.tmp" && mv "${INPUT_FILE}.tmp" "$INPUT_FILE"
-      continue
+      echo "$repo: Already deleted."
+      success=true
+    else
+      echo "Deleting $repo..."
+      if "$GH_CMD" repo delete "$repo" --yes < /dev/null; then
+        success=true
+      else
+        echo "Failed to delete $repo."
+      fi
     fi
 
-    echo "Deleting $repo..."
-    if "$GH_CMD" repo delete "$repo" --yes < /dev/null; then
+    if [ "$success" = true ]; then
       echo "$repo" >> "$DELETED_FILE"
-      grep -v -F -x "$repo" "$INPUT_FILE" > "${INPUT_FILE}.tmp" && mv "${INPUT_FILE}.tmp" "$INPUT_FILE"
     else
-      echo "Failed to delete $repo. Keeping in list."
+      echo "$repo" >> "$INPUT_FILE"
     fi
   done
 }
 
 main() {
-  verify_input_file
-  verify_consistency
-  confirm_deletion
+  sanitize_files
+
+  if [[ ! -f "$INPUT_FILE" ]] || [[ ! -s "$INPUT_FILE" ]]; then
+    echo "nothing do delete, run mark_forks_for_deletions.sh first"
+    exit 1
+  fi
+
+  echo "Current Deletion List:"
+  cat "$INPUT_FILE"
+  echo ""
+  read -p "Confirm deletion? (y/N): " confirm < /dev/tty
+  [[ "$confirm" =~ ^[Yy]$ ]] || exit 1
+
   delete_forks
   echo "Completed."
 }

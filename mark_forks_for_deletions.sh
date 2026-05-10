@@ -51,67 +51,35 @@ is_protected() {
   grep -q -E "^${repo}[[:space:]]*$" "$PROTECTED_FILE"
 }
 
-print_skipped_forks() {
-  local forks="$1"
-  while IFS=$'\t' read -r repo url parent; do
-    is_already_marked "$repo" && {
-      echo "Fork:     $url"
-      echo "Upstream: $parent"
-      echo "Status:   Already marked. Skipping."
-      echo ""
-      continue
-    }
-
-    is_protected "$repo" && {
-      echo "Fork:     $url"
-      echo "Upstream: $parent"
-      echo "Status:   Protected. Skipping."
-      echo ""
-      continue
-    }
-  done <<< "$forks"
-}
-
-prompt_single_fork() {
+prompt_for_deletion() {
   local repo="$1"
   local url="$2"
   local parent="$3"
 
+  echo ""
   echo "Fork:     $url"
   echo "Upstream: $parent"
+
+  is_already_marked "$repo" && {
+    echo "Status:   Already marked. Skipping."
+    return 0
+  }
+
+  is_protected "$repo" && {
+    echo "Status:   Protected. Skipping."
+    return 0
+  }
+
   read -p "Mark $repo for deletion? (y/N): " choice < /dev/tty
 
   [[ "$choice" =~ ^[Yy]$ ]] && {
     echo "$repo" >> "$OUTPUT_FILE"
     echo "Added to deletion list."
-    echo ""
     return 0
   }
 
   echo "$repo" >> "$PROTECTED_FILE"
   echo "Added to protected list."
-  echo ""
-}
-
-prompt_unprocessed_forks() {
-  local forks="$1"
-  while IFS=$'\t' read -r repo url parent; do
-    is_already_marked "$repo" && continue
-    is_protected "$repo" && continue
-
-    prompt_single_fork "$repo" "$url" "$parent"
-  done <<< "$forks"
-}
-
-print_final_state() {
-  echo ""
-  echo "PROTECTED"
-  cat "$PROTECTED_FILE"
-
-  echo ""
-  echo "TO BE DELETED"
-  cat "$OUTPUT_FILE"
-  echo ""
 }
 
 main() {
@@ -125,11 +93,12 @@ main() {
     exit 0
   }
 
-  print_skipped_forks "$forks"
-  prompt_unprocessed_forks "$forks"
+  while IFS=$'\t' read -r repo url parent; do
+    prompt_for_deletion "$repo" "$url" "$parent"
+  done <<< "$forks"
 
+  echo ""
   echo "Saved state."
-  print_final_state
 }
 
 main
